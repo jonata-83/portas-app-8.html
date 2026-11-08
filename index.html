@@ -27,6 +27,7 @@
 <script type="text/babel">
 const { useState, useEffect, useRef, useMemo } = React;
 const STORAGE_KEY = "portas-app-v15";
+const CUSTO_ABERTO_KEY = "portas-custo-aberto";
 const TRASH_KEY = "portas-app-lixeira";
 const BACKUP_KEY = "portas-app-ultimo-backup";
 const BACKUP_DIAS = 7;
@@ -390,6 +391,8 @@ function App() {
   const [showPeriodo, setShowPeriodo] = useState(false);
   const [lastBackup, setLastBackup] = useState(0);
   const [showShareMenu, setShowShareMenu] = useState(false);
+  const [showAcoes, setShowAcoes] = useState(false);
+  const [custoAberto, setCustoAberto] = useState(() => storage.get(CUSTO_ABERTO_KEY)?.value === "1");
 
   useEffect(() => {
     try {
@@ -847,7 +850,7 @@ function App() {
   // ---- custo por tipo de despesa da espécie ativa ----
   const custoPorTipo = especieAtiva ? EXPENSE_TYPES.map(t => {
     const itens = E.filter(e => e.especie === especieAtiva && e.type === "despesa" && (e.expType || "outro") === t.id);
-    return { ...t, valor: itens.reduce((acc, e) => acc + (e.valor || 0), 0), m3: itens.reduce((acc, e) => acc + (e.volM3 || 0), 0) };
+    return { ...t, valor: itens.reduce((acc, e) => acc + (e.valor || 0), 0), m3: itens.reduce((acc, e) => acc + (e.volM3 || 0), 0), valorComM3: itens.reduce((acc, e) => acc + (e.volM3 > 0 ? (e.valor || 0) : 0), 0) };
   }).filter(t => t.valor > 0) : [];
 
   function textoResumo(esp) {
@@ -985,40 +988,69 @@ function App() {
 
   function renderCusto(st) {
     const vendeu = st.totalQtd > 0;
+    const precoMedio = vendeu ? st.receita / st.totalQtd : 0;
     const precoMedioPorta = st.qtdPort > 0 ? st.port / st.qtdPort : 0;
     const precoMedioJan = st.qtdJan > 0 ? st.jan / st.qtdJan : 0;
     const faltam = st.lucro < 0 ? Math.abs(st.lucro) : 0;
+    const positivo = st.lucro >= 0;
+    const aberto = custoAberto || !vendeu;
+    const alternar = () => {
+      const novo = !custoAberto;
+      setCustoAberto(novo);
+      storage.set(CUSTO_ABERTO_KEY, novo ? "1" : "0");
+    };
     return (
       <div style={s.custoCard}>
-        <div style={s.custoTitulo}>💰 Custo por unidade</div>
+        {vendeu && (
+          <>
+            <div style={s.custoTiles}>
+              <div style={s.custoTile}>
+                <span style={s.custoTileLbl}>Preço médio</span>
+                <span style={{...s.custoTileVal, color: precoMedio >= st.custoUnit ? "#22c55e" : "#ff6b6b"}}>{formatBRL(precoMedio)}</span>
+                <span style={s.custoTileSub}>de venda</span>
+              </div>
+              <div style={s.custoTile}>
+                <span style={s.custoTileLbl}>Custo</span>
+                <span style={{...s.custoTileVal, color:"#fbbf24"}}>{formatBRL(st.custoUnit)}</span>
+                <span style={s.custoTileSub}>preço mínimo</span>
+              </div>
+              <div style={s.custoTile}>
+                <span style={s.custoTileLbl}>{positivo ? "Lucro" : "Prejuízo"}</span>
+                <span style={{...s.custoTileVal, color: positivo ? "#22c55e" : "#ff6b6b"}}>{formatBRL(Math.abs(st.lucro) / st.totalQtd)}</span>
+                <span style={s.custoTileSub}>por peça</span>
+              </div>
+            </div>
+            {precoMedioPorta > 0 && precoMedioJan > 0 && (
+              <div style={s.custoMedios}>
+                <span>🚪 Porta <strong style={{color: precoMedioPorta >= st.custoUnit ? "#22c55e" : "#ff6b6b"}}>{formatBRL(precoMedioPorta)}</strong></span>
+                <span>🪟 Janela <strong style={{color: precoMedioJan >= st.custoUnit ? "#22c55e" : "#ff6b6b"}}>{formatBRL(precoMedioJan)}</strong></span>
+              </div>
+            )}
+            {custoPorTipo.length > 0 && (
+              <button style={s.custoToggle} onClick={alternar}>
+                <span>De onde vem o custo</span>
+                <span style={{opacity:0.7}}>{aberto ? "▲" : "▼"}</span>
+              </button>
+            )}
+          </>
+        )}
+        {!vendeu && <div style={s.custoTitulo}>💰 Custos</div>}
         {custoPorTipo.length === 0 && <div style={s.custoVazio}>Nenhuma despesa lançada{periodoAtivo ? " neste período" : ""}.</div>}
-        {custoPorTipo.map(t => (
-          <div key={t.id} style={s.custoRow}>
-            <span style={s.custoLbl}>{t.emoji} {t.label}{t.m3 > 0 ? ` · ${formatM3(t.m3)} m³` : ""}</span>
-            <span style={s.custoVal}>{formatBRL(t.valor)}{vendeu && <span style={s.custoUn}> · {formatBRL(t.valor / st.totalQtd)}/un</span>}</span>
+        {aberto && custoPorTipo.map(t => (
+          <div key={t.id} style={s.custoItem}>
+            <div style={s.custoLinha}>
+              <span style={s.custoLbl}>{t.emoji} {t.label}</span>
+              <span style={s.custoVal}>{formatBRL(t.valor)}</span>
+            </div>
+            {(t.m3 > 0 || vendeu) && (
+              <div style={s.custoLinha}>
+                <span style={s.custoUn}>{t.m3 > 0 ? `${formatM3(t.m3)} m³ · ${formatBRL(t.valorComM3 / t.m3)}/m³` : ""}</span>
+                <span style={s.custoUn}>{vendeu ? `${formatBRL(t.valor / st.totalQtd)}/un` : ""}</span>
+              </div>
+            )}
           </div>
         ))}
-        {vendeu ? (
-          <>
-            <div style={{...s.custoRow, ...s.custoDestaque}}>
-              <span style={{color:"#fff",fontWeight:800}}>Custo de cada peça</span>
-              <span style={{color:"#fbbf24",fontWeight:900,fontSize:17}}>{formatBRL(st.custoUnit)}</span>
-            </div>
-            <div style={{...s.custoDica}}>Preço mínimo para não ter prejuízo: <strong style={{color:"#fbbf24"}}>{formatBRL(st.custoUnit)}</strong> por peça ({st.totalQtd} un vendidas)</div>
-            {precoMedioPorta > 0 && (
-              <div style={s.custoRow}><span style={s.custoLbl}>🚪 Preço médio da porta</span>
-                <span style={{...s.custoVal, color: precoMedioPorta >= st.custoUnit ? "#22c55e" : "#ff6b6b"}}>{formatBRL(precoMedioPorta)}</span></div>
-            )}
-            {precoMedioJan > 0 && (
-              <div style={s.custoRow}><span style={s.custoLbl}>🪟 Preço médio da janela</span>
-                <span style={{...s.custoVal, color: precoMedioJan >= st.custoUnit ? "#22c55e" : "#ff6b6b"}}>{formatBRL(precoMedioJan)}</span></div>
-            )}
-            <div style={s.custoRow}><span style={s.custoLbl}>{st.lucro >= 0 ? "Lucro" : "Prejuízo"} por peça</span>
-              <span style={{...s.custoVal, color: st.lucro >= 0 ? "#22c55e" : "#ff6b6b"}}>{formatBRL(Math.abs(st.lucro) / st.totalQtd)}</span></div>
-          </>
-        ) : (
-          st.desp > 0 && <div style={s.custoDica}>Nenhuma porta ou janela vendida ainda{periodoAtivo ? " neste período" : ""}. O custo por peça aparece quando lançar as vendas.</div>
-        )}
+        {!vendeu && st.desp > 0 && <div style={s.custoDica}>Nenhuma porta ou janela vendida ainda{periodoAtivo ? " neste período" : ""}. O custo por peça aparece quando lançar as vendas.</div>}
         {faltam > 0 && st.desp > 0 && (
           <div style={s.custoFalta}>Faltam <strong>{formatBRL(faltam)}</strong> em vendas para empatar</div>
         )}
@@ -1264,66 +1296,60 @@ function App() {
               onClick={()=>{ setRenameValue(especieAtiva); setRenamingEspecie(true); }}>✏️</button>
           </div>
         )}
-        <button style={{...s.backBtn, marginLeft:"auto"}} onClick={() => setView("list")}>›</button>
+        <button style={{...s.acoesBtn, marginLeft:"auto"}} onClick={() => setShowAcoes(v => !v)} title="Mais ações">
+          ⋯{lixeira.length>0 && <span style={s.trashBadge}>{lixeira.length}</span>}
+        </button>
+        <button style={s.backBtn} onClick={() => setView("list")}>›</button>
       </div>
       {saved && <div style={s.toast}>✅ Lançamento salvo!</div>}
       <div style={s.detailHeader}>
-        <div style={s.detailRow1}>
-          <div style={{...s.detailMini, cursor:"pointer", opacity: productFilter && productFilter!=="porta" ? 0.4 : 1, transition:"opacity 0.2s"}}
-            onClick={()=>{setProductFilter(productFilter==="porta"?null:"porta");setSubTab(productFilter==="porta"?"despesas":"portas");}}>
-            <span style={s.detailMiniLabel}>🚪 portas</span>
-            <span style={{...s.detailMiniVal, color:"#22c55e"}}>{displayStats.qtdPort>0?`${displayStats.qtdPort} un`:"—"}</span>
-            {productFilter==="porta" && <span style={{fontSize:9,color:"#22c55e",marginTop:2}}>● ativo</span>}
-          </div>
-          <div style={s.detailMiniDiv}/>
-          <div style={{...s.detailMini, cursor:"pointer", opacity: productFilter && productFilter!=="janela" ? 0.4 : 1, transition:"opacity 0.2s"}}
-            onClick={()=>{setProductFilter(productFilter==="janela"?null:"janela");setSubTab(productFilter==="janela"?"despesas":"janelas");}}>
-            <span style={s.detailMiniLabel}>🪟 janelas</span>
-            <span style={{...s.detailMiniVal, color:"#60b4f7"}}>{displayStats.qtdJan>0?`${displayStats.qtdJan} un`:"—"}</span>
-            {productFilter==="janela" && <span style={{fontSize:9,color:"#60b4f7",marginTop:2}}>● ativo</span>}
-          </div>
-          <div style={s.detailMiniDiv}/>
-          <div style={{...s.detailMini, flex:2}}>
+        <div style={s.detailTopo}>
+          <div style={{display:"flex",flexDirection:"column"}}>
             <span style={s.detailMiniLabel}>{displayStats.lucro>=0?"LUCRO":"PREJUÍZO"}</span>
             <span style={{...s.detailLucroVal, color:displayStats.lucro>=0?"#22c55e":"#ff6b6b"}}>{formatBRLInt(Math.abs(displayStats.lucro))}</span>
           </div>
+          <div style={s.detailIndices}>
+            {displayStats.receita > 0 && (
+              <div style={s.detailIndice}>
+                <span style={s.detailMiniLabel}>MARGEM</span>
+                <span style={{...s.detailIndiceVal, color:displayStats.lucro>=0?"#22c55e":"#ff6b6b"}}>{displayStats.margemPct.toFixed(1).replace(".", ",")}%</span>
+              </div>
+            )}
+            {displayStats.desp > 0 && (
+              <div style={s.detailIndice}>
+                <span style={s.detailMiniLabel}>RETORNO</span>
+                <span style={{...s.detailIndiceVal, color:displayStats.lucro>=0?"#22c55e":"#ff6b6b"}}>{displayStats.retornoPct.toFixed(1).replace(".", ",")}%</span>
+              </div>
+            )}
+          </div>
         </div>
-        <div style={{display:"flex",gap:10,justifyContent:"center",marginBottom:4,flexWrap:"wrap"}}>
-          <span style={{fontSize:14,color:"#9ca3af",background:"#111827",padding:"6px 14px",borderRadius:8,fontWeight:700}}>
-            Margem: <span style={{color:displayStats.lucro>=0?"#22c55e":"#ff6b6b",fontWeight:900,fontSize:15}}>{displayStats.margemPct.toFixed(1)}%</span>
-          </span>
-          {displayStats.totalQtd > 0 && (
-            <span style={{fontSize:14,color:"#9ca3af",background:"#111827",padding:"6px 14px",borderRadius:8,fontWeight:700}}>
-              Custo/un: <span style={{color:"#e5e7eb",fontWeight:900,fontSize:15}}>{formatBRL(displayStats.custoUnit)}</span>
-            </span>
-          )}
-          {displayStats.desp > 0 && (
-            <span style={{fontSize:14,color:"#9ca3af",background:"#111827",padding:"6px 14px",borderRadius:8,fontWeight:700}}>
-              Retorno: <span style={{color:displayStats.lucro>=0?"#22c55e":"#ff6b6b",fontWeight:900,fontSize:15}}>{displayStats.retornoPct.toFixed(1)}%</span>
-            </span>
-          )}
-          {displayStats.qtdPort > 0 && (
-            <span style={{fontSize:14,color:"#9ca3af",background:"#111827",padding:"6px 14px",borderRadius:8,fontWeight:700}}>
-              Lucro/porta: <span style={{color:displayStats.lucro>=0?"#22c55e":"#ff6b6b",fontWeight:900,fontSize:15}}>{formatBRL(displayStats.lucroPorPorta)}</span>
-            </span>
-          )}
-        </div>
+        {((statsAtiva.qtdPort > 0 && statsAtiva.qtdJan > 0) || productFilter) && (
+          <div style={s.produtoFiltro}>
+            {[[null,"Tudo"],["porta","🚪 Só portas"],["janela","🪟 Só janelas"]].map(([f,label]) => (
+              <button key={label} style={{...s.perChip, ...(productFilter===f ? s.perChipOn : {})}}
+                onClick={()=>{setProductFilter(f);setSubTab(f==="porta"?"portas":f==="janela"?"janelas":"despesas");setFilterDoorName(null);setFilterType(null);setSearchText("");}}>{label}</button>
+            ))}
+          </div>
+        )}
 
         <div style={s.detailRow2}>
           <button style={{...s.detailTabBtn, ...(subTab==="despesas"?{borderBottom:"2px solid #fb923c"}:{})}}
             onClick={()=>{setSubTab("despesas");setFilterDoorName(null);setFilterType(null);setSearchText("");}}>
             <span style={s.detailValLabel}>Despesas</span>
             <span style={{...s.detailValNum, color:"#ff6b6b"}}>{(subTab==="despesas"&&filterType)?formatBRLInt(filteredTotal):formatBRLInt(displayStats.desp)}</span>
+            <span style={s.detailValSub}>total gasto</span>
           </button>
           <button style={{...s.detailTabBtn, ...(subTab==="portas"?{borderBottom:"2px solid #4ade80"}:{})}}
             onClick={()=>{setSubTab("portas");setFilterDoorName(null);setFilterType(null);setSearchText("");}}>
             <span style={s.detailValLabel}>Portas</span>
             <span style={{...s.detailValNum, color:"#22c55e"}}>{(subTab==="portas"&&filterDoorName)?formatBRLInt(filteredTotal):formatBRLInt(displayStats.port)}</span>
+            <span style={s.detailValSub}>{(subTab==="portas"&&filterDoorName)?entriesAtivas.reduce((a,e)=>a+(e.qtd||0),0):displayStats.qtdPort} un</span>
           </button>
           <button style={{...s.detailTabBtn, ...(subTab==="janelas"?{borderBottom:"2px solid #60b4f7"}:{})}}
             onClick={()=>{setSubTab("janelas");setFilterDoorName(null);setFilterType(null);setSearchText("");}}>
             <span style={s.detailValLabel}>Janelas</span>
             <span style={{...s.detailValNum, color:"#60b4f7"}}>{(subTab==="janelas"&&filterDoorName)?formatBRLInt(filteredTotal):formatBRLInt(displayStats.jan)}</span>
+            <span style={s.detailValSub}>{(subTab==="janelas"&&filterDoorName)?entriesAtivas.reduce((a,e)=>a+(e.qtd||0),0):displayStats.qtdJan} un</span>
           </button>
         </div>
       </div>
@@ -1386,13 +1412,17 @@ function App() {
           <button style={{...s.shareOpt, background:"transparent", color:"#9ca3af"}} onClick={()=>setShowShareMenu(false)}>Cancelar</button>
         </div>
       )}
+      {showAcoes && (
+        <>
+          <div style={s.acoesFundo} onClick={()=>setShowAcoes(false)} />
+          <div style={s.acoesMenu}>
+            <button style={s.acoesItem} onClick={()=>{setShowAcoes(false);setShowShareMenu(true);}}>📤 Enviar resumo</button>
+            <button style={s.acoesItem} onClick={()=>{setShowAcoes(false);exportPDFEspecie();}}>📄 Exportar PDF</button>
+            <button style={s.acoesItem} onClick={()=>{setShowAcoes(false);openTrash();}}>🗑️ Lixeira{lixeira.length>0 ? ` (${lixeira.length})` : ""}</button>
+          </div>
+        </>
+      )}
       <div style={s.fabAreaRight}>
-        <div style={s.fabMiniRow}>
-          <button style={s.fabMiniBtn} onClick={openTrash} title="Lixeira">🗑️{lixeira.length>0 && <span style={s.trashBadge}>{lixeira.length}</span>}</button>
-          <button style={s.fabMiniBtn} onClick={()=>setShowShareMenu(v=>!v)} title="Enviar resumo">📤</button>
-          <button style={s.fabMiniBtn} onClick={exportPDFEspecie} title="Exportar PDF">📄</button>
-          <button style={s.fabMiniBtn} onClick={()=>setShowThemePicker(p=>!p)} title="Cor">🎨</button>
-        </div>
         <button style={s.fabSmall} onClick={() => {
           setEditingId(null);
           setForm(f=>({...f, especie:especieAtiva, type:subTab==="portas"?"porta":subTab==="janelas"?"janela":"despesa", valor:"", qtd:"", valorUnit:"", m3:"", vrM3:"", desc:"", fornecedor:"", marceneiro:"", date:today()}));
@@ -1588,16 +1618,18 @@ const s = {
   cardStatQtd:{fontSize:11,color:"#6b7280",fontWeight:600},
   cardStatDivider:{width:1,background:"#374151",flexShrink:0},
   detailHeader:{background:"#1f2937",padding:"16px 18px 8px",borderBottom:"1px solid #374151"},
-  detailRow1:{display:"flex",alignItems:"center",marginBottom:8},
+  detailTopo:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:10},
+  detailIndices:{display:"flex",gap:18},
+  detailIndice:{display:"flex",flexDirection:"column",alignItems:"flex-end"},
+  detailIndiceVal:{fontSize:17,fontWeight:800},
+  produtoFiltro:{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10},
   detailRow2:{display:"flex",alignItems:"center",justifyContent:"space-between"},
-  detailMini:{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:1},
-  detailMiniLabel:{fontSize:9,color:"#6b7280",fontWeight:600},
-  detailMiniVal:{fontSize:15,fontWeight:800},
-  detailMiniDiv:{width:1,height:28,background:"#374151",flexShrink:0},
-  detailLucroVal:{fontSize:20,fontWeight:900},
+  detailMiniLabel:{fontSize:10,color:"#9ca3af",fontWeight:700,letterSpacing:0.5},
+  detailLucroVal:{fontSize:28,fontWeight:900,lineHeight:1.15},
   detailTabBtn:{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2,paddingTop:8,borderTop:"1px solid #374151",background:"none",border:"none",borderBottom:"2px solid transparent",cursor:"pointer",paddingBottom:6},
   detailValLabel:{fontSize:10,color:"#cbd5e1",fontWeight:700,textTransform:"uppercase",letterSpacing:0.5},
   detailValNum:{fontSize:17,fontWeight:800},
+  detailValSub:{fontSize:11,color:"#9ca3af",fontWeight:600},
   entryCard:{background:"#1f2937",borderRadius:12,padding:"14px 16px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"flex-start"},
   entryLeft:{display:"flex",gap:10,alignItems:"flex-start",flex:1},
   entryName:{fontSize:15,fontWeight:700,color:"#f9fafb"},
@@ -1636,17 +1668,28 @@ const s = {
   custoCard:{background:"#1f2937",border:"1px solid #374151",borderRadius:14,padding:"12px 14px",marginBottom:12},
   custoTitulo:{color:"#fbbf24",fontWeight:800,fontSize:14,marginBottom:8},
   custoVazio:{color:"#6b7280",fontSize:13},
-  custoRow:{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8,padding:"5px 0"},
+  custoTiles:{display:"flex",gap:6},
+  custoTile:{flex:1,minWidth:0,display:"flex",flexDirection:"column",alignItems:"center",background:"#111827",borderRadius:10,padding:"8px 2px"},
+  custoTileLbl:{color:"#cbd5e1",fontSize:11,fontWeight:700},
+  custoTileVal:{fontSize:15,fontWeight:900,whiteSpace:"nowrap",margin:"2px 0"},
+  custoTileSub:{color:"#6b7280",fontSize:10,fontWeight:600},
+  custoMedios:{display:"flex",justifyContent:"space-around",color:"#9ca3af",fontSize:12,fontWeight:600,marginTop:8},
+  custoToggle:{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",background:"none",border:"none",color:"#9ca3af",fontSize:13,fontWeight:700,padding:"10px 0 0",cursor:"pointer"},
+  custoItem:{padding:"7px 0",borderTop:"1px solid #2b3648",marginTop:5},
+  custoLinha:{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8},
   custoLbl:{color:"#9ca3af",fontSize:13,fontWeight:600},
   custoVal:{color:"#e5e7eb",fontSize:14,fontWeight:800,textAlign:"right"},
   custoUn:{color:"#9ca3af",fontSize:12,fontWeight:600},
-  custoDestaque:{borderTop:"1px solid #374151",marginTop:6,paddingTop:10},
   custoDica:{color:"#9ca3af",fontSize:12,margin:"2px 0 6px"},
   custoFalta:{marginTop:8,background:"#2a1010",border:"1px solid #7f1d1d",color:"#fca5a5",borderRadius:10,padding:"8px 12px",fontSize:13},
   backupAviso:{display:"flex",alignItems:"center",gap:10,background:"#3a2a07",border:"1px solid #a16207",color:"#fde68a",borderRadius:12,margin:"12px 14px 0",padding:"10px 12px",fontSize:14},
   backupBtn:{background:"#ca8a04",border:"none",borderRadius:10,padding:"9px 12px",color:"#111",fontWeight:800,fontSize:13,cursor:"pointer",whiteSpace:"nowrap"},
   shareMenu:{position:"fixed",left:14,right:14,bottom:20,background:"#1f2937",border:"1px solid #4b5563",borderRadius:16,padding:14,zIndex:40,boxShadow:"0 8px 30px rgba(0,0,0,0.6)"},
   shareOpt:{display:"block",width:"100%",textAlign:"left",background:"#111827",border:"1px solid #374151",borderRadius:12,padding:"13px 14px",color:"#f9fafb",fontSize:15,fontWeight:700,cursor:"pointer",marginBottom:8},
+  acoesBtn:{position:"relative",background:"rgba(255,255,255,0.08)",border:"1px solid rgba(255,255,255,0.15)",borderRadius:8,width:38,height:34,color:"#fff",fontSize:20,fontWeight:800,lineHeight:1,cursor:"pointer",flexShrink:0},
+  acoesFundo:{position:"fixed",inset:0,zIndex:44},
+  acoesMenu:{position:"fixed",top:64,right:14,minWidth:190,background:"#1f2937",border:"1px solid #4b5563",borderRadius:12,padding:6,zIndex:45,boxShadow:"0 8px 30px rgba(0,0,0,0.6)"},
+  acoesItem:{display:"block",width:"100%",textAlign:"left",background:"none",border:"none",borderRadius:8,padding:"12px 12px",color:"#f9fafb",fontSize:15,fontWeight:700,cursor:"pointer"},
   fabMiniRow:{display:"flex",flexDirection:"column",gap:6},
   fabMiniBtn:{position:"relative",background:"rgba(31,41,55,0.95)",border:"1px solid #4b5563",borderRadius:"50%",width:36,height:36,fontSize:15,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 2px 8px rgba(0,0,0,0.4)"},
   delRow:{display:"flex",gap:5},
