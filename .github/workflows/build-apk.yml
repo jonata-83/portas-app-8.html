@@ -3,6 +3,11 @@ name: Build APK
 on:
   push:
     branches: [ main ]
+    # O APK só abre o site: não precisa refazer a cada mudança no index.html
+    paths:
+      - capacitor.config.json
+      - package.json
+      - .github/workflows/build-apk.yml
   workflow_dispatch:
 
 permissions:
